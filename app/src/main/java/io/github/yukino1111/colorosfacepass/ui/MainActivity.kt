@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.MaterialToolbar
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.card.MaterialCardView
@@ -50,6 +51,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSearch: TextInputEditText
     private lateinit var toggleMode: MaterialButtonToggleGroup
     private lateinit var switchHardwareCrypto: MaterialSwitch
+    private lateinit var bottomNav: BottomNavigationView
+    private lateinit var appsHeader: View
+    private lateinit var pageApps: View
+    private lateinit var pageSettings: View
+
+    /** True while a switch is being set from code, so its listener does not react. */
+    private var updatingSwitchFromCode = false
     private lateinit var chipGroupFilter: ChipGroup
     private lateinit var tvCount: TextView
     private lateinit var rvApps: RecyclerView
@@ -68,7 +76,32 @@ class MainActivity : AppCompatActivity() {
         initViews()
         applyEdgeToEdgeInsets()
         setupListeners()
+        setupBottomNav(savedInstanceState?.getInt(STATE_TAB) ?: R.id.nav_apps)
         loadApps()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_TAB, bottomNav.selectedItemId)
+    }
+
+    private fun setupBottomNav(initialTab: Int) {
+        bottomNav.setOnItemSelectedListener { item ->
+            showTab(item.itemId)
+            true
+        }
+        bottomNav.selectedItemId = initialTab
+        showTab(initialTab)
+    }
+
+    /** Apps tab: search, mode, filters and the app list. Settings tab: the feature toggles. */
+    private fun showTab(tabId: Int) {
+        val apps = tabId != R.id.nav_settings
+        appsHeader.visibility = if (apps) View.VISIBLE else View.GONE
+        pageApps.visibility = if (apps) View.VISIBLE else View.GONE
+        pageSettings.visibility = if (apps) View.GONE else View.VISIBLE
+        appBar.setExpanded(true, false)
+        invalidateOptionsMenu()
     }
 
     private fun initViews() {
@@ -82,6 +115,10 @@ class MainActivity : AppCompatActivity() {
         etSearch = findViewById(R.id.et_search)
         toggleMode = findViewById(R.id.toggle_mode)
         switchHardwareCrypto = findViewById(R.id.switch_hardware_crypto)
+        bottomNav = findViewById(R.id.bottom_nav)
+        appsHeader = findViewById(R.id.apps_header)
+        pageApps = findViewById(R.id.page_apps)
+        pageSettings = findViewById(R.id.page_settings)
         chipGroupFilter = findViewById(R.id.chip_group_filter)
         tvCount = findViewById(R.id.tv_count)
         rvApps = findViewById(R.id.rv_apps)
@@ -118,9 +155,11 @@ class MainActivity : AppCompatActivity() {
         val baseAppBarRight = appBar.paddingRight
         val baseListLeft = rvApps.paddingLeft
         val baseListRight = rvApps.paddingRight
-        val baseListBottom = rvApps.paddingBottom
+        val baseSettingsLeft = pageSettings.paddingLeft
+        val baseSettingsRight = pageSettings.paddingRight
 
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root_coordinator)) { _, insets ->
+        // The bottom navigation bar sits below the content and takes the bottom inset itself.
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root_container)) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             appBar.updatePadding(
                 left = baseAppBarLeft + bars.left,
@@ -130,7 +169,10 @@ class MainActivity : AppCompatActivity() {
             rvApps.updatePadding(
                 left = baseListLeft + bars.left,
                 right = baseListRight + bars.right,
-                bottom = baseListBottom + bars.bottom,
+            )
+            pageSettings.updatePadding(
+                left = baseSettingsLeft + bars.left,
+                right = baseSettingsRight + bars.right,
             )
             insets
         }
@@ -160,7 +202,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         switchHardwareCrypto.setOnCheckedChangeListener { _, isChecked ->
-            ConfigManager.setHardwareCryptoEnabled(this, isChecked)
+            if (updatingSwitchFromCode) return@setOnCheckedChangeListener
+            if (isChecked) {
+                confirmHardwareCrypto()
+            } else {
+                // Removing face's id never invalidates keys, so turning off applies right away.
+                ConfigManager.setHardwareCryptoEnabled(this, false)
+            }
         }
 
         chipGroupFilter.setOnCheckedStateChangeListener { _, checkedIds ->
@@ -175,6 +223,27 @@ class MainActivity : AppCompatActivity() {
             updateCountText()
             checkEmptyState()
         }
+    }
+
+    /**
+     * Turning on adds face to the biometric ids apps' keys are bound to. Apps that already protect a key with
+     * fingerprint then see a "new biometric" and make the user set up biometric login again, once. Ask first.
+     */
+    private fun confirmHardwareCrypto() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.hardware_crypto_warning_title)
+            .setMessage(R.string.hardware_crypto_warning)
+            .setPositiveButton(R.string.confirm_turn_on) { _, _ ->
+                ConfigManager.setHardwareCryptoEnabled(this, true)
+            }.setNegativeButton(R.string.dialog_cancel, null)
+            .setOnDismissListener { setHardwareCryptoSwitch(ConfigManager.isHardwareCryptoEnabled(this)) }
+            .show()
+    }
+
+    private fun setHardwareCryptoSwitch(checked: Boolean) {
+        updatingSwitchFromCode = true
+        switchHardwareCrypto.isChecked = checked
+        updatingSwitchFromCode = false
     }
 
     private fun loadApps() {
@@ -264,6 +333,13 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        val apps = !::bottomNav.isInitialized || bottomNav.selectedItemId != R.id.nav_settings
+        menu.findItem(R.id.action_select_all)?.isVisible = apps
+        menu.findItem(R.id.action_deselect_all)?.isVisible = apps
+        return super.onPrepareOptionsMenu(menu)
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_select_all -> {
@@ -332,7 +408,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         toggleMode.check(R.id.btn_whitelist)
                     }
-                    switchHardwareCrypto.isChecked = ConfigManager.isHardwareCryptoEnabled(this)
+                    setHardwareCryptoSwitch(ConfigManager.isHardwareCryptoEnabled(this))
                     loadApps()
                 } else {
                     Toast.makeText(this, R.string.import_failed, Toast.LENGTH_SHORT).show()
@@ -395,5 +471,9 @@ class MainActivity : AppCompatActivity() {
     ) {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+
+    private companion object {
+        const val STATE_TAB = "tab"
     }
 }
