@@ -8,6 +8,11 @@ internal object BiometricPolicy {
     const val SYSTEM_UI_PACKAGE = "com.android.systemui"
     const val CODEBOOK_PACKAGE = "com.coloros.codebook"
 
+    /** The first ColorOS app-clone ("MultiApp") user; further clones get 998, 997, … They have no face of their own. */
+    const val MULTI_APP_USER_ID = 999
+    const val CLONE_USER_TYPE = "android.os.usertype.profile.CLONE"
+    const val USER_SYSTEM = 0
+
     private const val HAT_LENGTH_BYTES = 69
     private const val HAT_MAC_START_INDEX = 37
 
@@ -73,4 +78,34 @@ internal object BiometricPolicy {
         if (fpSensorIds.isEmpty() || faceSensorIds.isEmpty()) return false
         return fpSensorIds.any { it in sensorIds } && faceSensorIds.any { it in sensorIds }
     }
+
+    /**
+     * ColorOS lends an app clone (a `profile.CLONE` user such as 999, 998, 997) the main user's fingerprint by mapping
+     * its user id to its parent; face gets no such mapping. Returns the user whose face should answer a clone's
+     * prompt, or null to leave it alone. [cloneParent] is the parent of [userId] if it is a clone, else null.
+     * Key-bound requests (operationId != 0) need [cloneKeysEnabled]: only then does the clone's biometric id list
+     * contain face, so the clone's keys can accept a face token.
+     */
+    fun faceUserForCloneRequest(
+        userId: Int,
+        cloneParent: Int?,
+        operationId: Long,
+        packageAllowed: Boolean,
+        cloneKeysEnabled: Boolean = false,
+    ): Int? {
+        if (cloneParent == null || cloneParent == userId || !packageAllowed) return null
+        if (operationId != 0L && !cloneKeysEnabled) return null
+        return cloneParent
+    }
+
+    /**
+     * For Keystore's biometric id list of a clone (getAuthenticatorIds): the user whose face id to report, or null to
+     * leave face out. Off by default, because a new id in that list makes Android report every existing biometric
+     * key of the clone's apps as permanently invalidated (one-time re-enrolment in those apps).
+     */
+    fun faceUserForCloneIdList(
+        userId: Int,
+        cloneParent: Int?,
+        cloneKeysEnabled: Boolean,
+    ): Int? = if (cloneKeysEnabled && cloneParent != null && cloneParent != userId) cloneParent else null
 }
